@@ -20,7 +20,7 @@ config.json:
  "features": ["...", "...", "...", "..."],   # 3-4 short lines
  "price": 215,                              # thousand IQD INCLUDING delivery
  "date": "2026-12-03",                      # used to vary the music
- "music": {"style": 2, "seed": 12345}       # optional: style 0-7 (pop, chill, arabic, upbeat, cinematic, lofi, tech, khaleeji)
+ "music": {"style": 2, "seed": 12345}       # optional: style 0-9 (pop, chill, arabic, upbeat, cinematic, lofi, tech, khaleeji, fast, fastpop)
 }
 "crop" = [x, y, w, h] region of the source video to show (leave out burnt-in subtitles / logos).
 """
@@ -113,7 +113,7 @@ open(f"{tmp}/list.txt", "w").write("".join(f"file '{p}'\n" for p in parts))
 run(["ffmpeg", "-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", f"{tmp}/list.txt", "-c", "copy", f"{tmp}/v.mp4"])
 D = float(subprocess.check_output(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", f"{tmp}/v.mp4"]))
 
-# ---- music bed (synth, royalty-free). config "music": {"style": 0-7, "seed": int} — change it every video ----
+# ---- music bed (synth, royalty-free). config "music": {"style": 0-9, "seed": int} — change it every video ----
 MUS = cfg.get("music", {})
 rng = np.random.default_rng(MUS.get("seed", zlib.crc32((cfg["model"] + cfg.get("date", "")).encode())))
 STYLES = [  # name, chord degrees (semitones from root, minor/major triads), bpm range, lead timbre, drum pattern
@@ -125,6 +125,8 @@ STYLES = [  # name, chord degrees (semitones from root, minor/major triads), bpm
     ("lofi",     [[2,5,9],[7,11,14],[0,4,7],[9,12,16]],   (76,86),   "keys",  "lofi"),
     ("tech",     [[0,3,7],[0,3,7],[8,12,15],[10,14,17]],  (118,128), "saw",   "four"),
     ("khaleeji", [[0,3,7],[5,8,12],[7,10,14],[0,3,7]],    (96,108),  "oud",   "maqsum"),
+    ("fast",     [[0,3,7],[8,12,15],[10,14,17],[7,11,14]],(132,145), "saw",   "fast"),
+    ("fastpop",  [[0,4,7],[9,12,16],[5,9,12],[7,11,14]],  (128,140), "pluck", "fast"),
 ]
 name, prog, (b0, b1), lead, drums = STYLES[MUS.get("style", int(rng.integers(len(STYLES))))]
 root = 110 * 2 ** (int(rng.integers(0, 12)) / 12)          # random key
@@ -154,7 +156,10 @@ def hit(a0, amp, dec, tone=0):
     out[s2]+=amp*np.exp(-ta*dec)*(rng.standard_normal(s2.sum()) if not tone else np.sin(2*np.pi*tone*ta))
 for k in range(int(D / beat)):
     a0 = k*beat; pos = k % 4
-    if drums == "four": kick(a0); hit(a0+beat/2, .05, 80); pos in (1,3) and hit(a0, .12, 25)
+    if drums == "fast":
+        kick(a0); pos in (1,3) and hit(a0, .13, 25); pos == 3 and kick(a0+beat*.75, .25)
+        for q in range(4): hit(a0+q*beat/4, .03 if q % 2 else .045, 90)
+    elif drums == "four": kick(a0); hit(a0+beat/2, .05, 80); pos in (1,3) and hit(a0, .12, 25)
     elif drums == "half": pos == 0 and kick(a0); pos == 2 and hit(a0, .1, 20); hit(a0+beat/2, .03, 90)
     elif drums == "lofi": pos in (0,) and kick(a0, .3); pos == 2 and kick(a0+beat/2, .22); pos in (1,3) and hit(a0, .07, 30); hit(a0+beat/2, .025, 90)
     else:  # maqsum-like doum/tek pattern
