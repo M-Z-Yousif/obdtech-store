@@ -18,7 +18,9 @@ config.json:
  ],
  "model": "XTOOL A30X",
  "features": ["...", "...", "...", "..."],   # 3-4 short lines
- "price": 215                               # thousand IQD INCLUDING delivery
+ "price": 215,                              # thousand IQD INCLUDING delivery
+ "date": "2026-12-03",                      # used to vary the music
+ "music": {"style": 2, "seed": 12345}       # optional: style 0-7 (pop, chill, arabic, upbeat, cinematic, lofi, tech, khaleeji)
 }
 "crop" = [x, y, w, h] region of the source video to show (leave out burnt-in subtitles / logos).
 """
@@ -111,27 +113,55 @@ open(f"{tmp}/list.txt", "w").write("".join(f"file '{p}'\n" for p in parts))
 run(["ffmpeg", "-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", f"{tmp}/list.txt", "-c", "copy", f"{tmp}/v.mp4"])
 D = float(subprocess.check_output(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", f"{tmp}/v.mp4"]))
 
-# ---- music bed (synth, royalty-free), seed varies by product ----
-rng = np.random.default_rng(zlib.crc32(cfg["model"].encode()))
-sr = 44100; t = np.arange(int(sr * D)) / sr
-progs = [[[220, 261.63, 329.63], [174.61, 220, 261.63], [261.63, 329.63, 392], [196, 246.94, 293.66]],
-         [[196, 246.94, 293.66], [164.81, 196, 246.94], [130.81, 164.81, 196], [146.83, 185, 220]],
-         [[146.83, 174.61, 220], [233.08, 293.66, 349.23], [174.61, 220, 261.63], [261.63, 329.63, 392]]]
-chords = progs[rng.integers(len(progs))]; bpm = int(rng.integers(92, 112)); beat = 60 / bpm; bar = beat * 4
-out = np.zeros_like(t)
+# ---- music bed (synth, royalty-free). config "music": {"style": 0-7, "seed": int} — change it every video ----
+MUS = cfg.get("music", {})
+rng = np.random.default_rng(MUS.get("seed", zlib.crc32((cfg["model"] + cfg.get("date", "")).encode())))
+STYLES = [  # name, chord degrees (semitones from root, minor/major triads), bpm range, lead timbre, drum pattern
+    ("pop",      [[0,4,7],[7,11,14],[9,12,16],[5,9,12]],  (100,112), "pluck", "four"),
+    ("chill",    [[0,3,7],[8,12,15],[3,7,10],[10,14,17]], (80,92),   "keys",  "half"),
+    ("arabic",   [[0,3,7],[1,5,8],[0,3,7],[10,13,17]],    (92,104),  "oud",   "maqsum"),
+    ("upbeat",   [[0,4,7],[5,9,12],[7,11,14],[5,9,12]],   (112,124), "pluck", "four"),
+    ("cinematic",[[0,3,7],[8,12,15],[5,8,12],[7,11,14]],  (84,96),   "pad",   "half"),
+    ("lofi",     [[2,5,9],[7,11,14],[0,4,7],[9,12,16]],   (76,86),   "keys",  "lofi"),
+    ("tech",     [[0,3,7],[0,3,7],[8,12,15],[10,14,17]],  (118,128), "saw",   "four"),
+    ("khaleeji", [[0,3,7],[5,8,12],[7,10,14],[0,3,7]],    (96,108),  "oud",   "maqsum"),
+]
+name, prog, (b0, b1), lead, drums = STYLES[MUS.get("style", int(rng.integers(len(STYLES))))]
+root = 110 * 2 ** (int(rng.integers(0, 12)) / 12)          # random key
+bpm = int(rng.integers(b0, b1)); beat = 60 / bpm; bar = beat * 4
+sr = 44100; t = np.arange(int(sr * D)) / sr; out = np.zeros_like(t)
+def hz(semi, octv=1): return root * octv * 2 ** (semi / 12)
+def note(st, dur, f, amp, kind):
+    s2 = (t >= st) & (t < st + dur); ta = t[s2] - st
+    if kind == "pluck": w = np.exp(-ta * 7) * (np.sin(2*np.pi*f*ta) + .4*np.sin(4*np.pi*f*ta) + .2*np.sin(6*np.pi*f*ta))
+    elif kind == "keys": w = np.exp(-ta * 3) * (np.sin(2*np.pi*f*ta) + .5*np.sin(4*np.pi*f*ta)*np.exp(-ta*4))
+    elif kind == "oud": w = np.exp(-ta * 5) * sum(np.sin(2*np.pi*f*h*ta)/h**1.2 for h in range(1, 7))
+    elif kind == "saw": w = np.exp(-ta * 4) * sum(np.sin(2*np.pi*f*h*ta)/h for h in range(1, 9)) * .6
+    else: w = np.minimum(1, ta/.4) * np.minimum(1, (dur-ta)/.4) * (np.sin(2*np.pi*f*ta) + .3*np.sin(2*np.pi*f*1.005*ta))
+    out[s2] += amp * w
+arp = [int(x) for x in rng.permutation(3)] + [int(x) for x in rng.integers(0, 3, 5)]
 for i in range(int(D / bar) + 1):
-    c = chords[i % 4]; st = i * bar; seg = (t >= st) & (t < st + bar); tt = t[seg] - st
-    env = np.minimum(1, tt / 0.3) * np.minimum(1, (bar - tt) / 0.3)
-    for f in c: out[seg] += 0.10 * env * (np.sin(2 * np.pi * f * tt) + 0.3 * np.sin(4 * np.pi * f * tt))
-    for k in range(8):
-        a0 = st + k * beat / 2; s2 = (t >= a0) & (t < a0 + 0.3); ta = t[s2] - a0
-        out[s2] += 0.08 * np.exp(-ta * 9) * np.sin(2 * np.pi * c[k % 3] * 2 * ta)
+    c = prog[i % 4]; st = i * bar
+    for d in c: note(st, bar, hz(d), .07, "pad")                       # pad
+    note(st, beat*2, hz(c[0], .5), .16, "keys"); note(st+beat*2, beat*2, hz(c[0], .5), .13, "keys")   # bass
+    step = beat/2 if name not in ("chill", "lofi", "cinematic") else beat
+    for k in range(int(bar/step)):
+        if rng.random() < .85: note(st + k*step, step*1.6, hz(c[arp[k % 8]], 2), .07, lead)   # melody/arp
+def kick(a0, amp=.38):
+    s2=(t>=a0)&(t<a0+.25); ta=t[s2]-a0; out[s2]+=amp*np.exp(-ta*18)*np.sin(2*np.pi*(50+70*np.exp(-ta*30))*ta)
+def hit(a0, amp, dec, tone=0):
+    s2=(t>=a0)&(t<a0+.12); ta=t[s2]-a0
+    out[s2]+=amp*np.exp(-ta*dec)*(rng.standard_normal(s2.sum()) if not tone else np.sin(2*np.pi*tone*ta))
 for k in range(int(D / beat)):
-    a0 = k * beat; s2 = (t >= a0) & (t < a0 + 0.25); ta = t[s2] - a0
-    out[s2] += 0.35 * np.exp(-ta * 18) * np.sin(2 * np.pi * (55 + 70 * np.exp(-ta * 30)) * ta)
-    h0 = a0 + beat / 2; s3 = (t >= h0) & (t < h0 + 0.05)
-    out[s3] += 0.04 * rng.standard_normal(s3.sum()) * np.exp(-(t[s3] - h0) * 80)
+    a0 = k*beat; pos = k % 4
+    if drums == "four": kick(a0); hit(a0+beat/2, .05, 80); pos in (1,3) and hit(a0, .12, 25)
+    elif drums == "half": pos == 0 and kick(a0); pos == 2 and hit(a0, .1, 20); hit(a0+beat/2, .03, 90)
+    elif drums == "lofi": pos in (0,) and kick(a0, .3); pos == 2 and kick(a0+beat/2, .22); pos in (1,3) and hit(a0, .07, 30); hit(a0+beat/2, .025, 90)
+    else:  # maqsum-like doum/tek pattern
+        pos == 0 and kick(a0, .34); pos == 1 and hit(a0+beat/2, .1, 30, 380); pos == 2 and kick(a0, .28)
+        pos in (1, 3) and hit(a0, .1, 30, 420); pos == 3 and hit(a0+beat/2, .08, 35, 420)
 out *= np.minimum(1, np.minimum(t / 0.5, (D - t) / 1.5)); out = out / np.max(np.abs(out)) * 0.6
+print("music:", name, "bpm", bpm)
 w = wave.open(f"{tmp}/m.wav", "wb"); w.setnchannels(1); w.setsampwidth(2); w.setframerate(sr); w.writeframes((out * 32767).astype(np.int16).tobytes()); w.close()
 run(["ffmpeg", "-v", "error", "-y", "-i", f"{tmp}/v.mp4", "-i", f"{tmp}/m.wav", "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac", "-b:a", "128k", "-shortest", OUT])
 # contact sheet for checking: last frame of every part
