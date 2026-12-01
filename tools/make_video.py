@@ -13,7 +13,8 @@ config.json:
  "hook": ["ضوة المحرك شاعلة؟", "افحص كل أنظمة سيارتك<br>من موبايلك"],   # line 1 white, line 2 yellow
  "scenes": [                                # 2-3 middle scenes, 4-7 s each
     {"video": "videos/a30x-1.mp4", "start": 56, "dur": 6, "crop": [0,0,520,300], "caption": "..."},
-    {"photo": "images/a30x-3.jpg", "dur": 5, "caption": "..."}
+    {"photo": "images/a30x-3.jpg", "dur": 5, "caption": "..."},
+    {"tip": {"title": "معلومة: شنو يعني كود P0420؟", "lines": ["...", "..."]}, "dur": 7}   # optional educational card (never first)
  ],
  "model": "XTOOL A30X",
  "features": ["...", "...", "...", "..."],   # 3-4 short lines
@@ -44,7 +45,11 @@ spec = {
             "<div class=wa>واتساب 07883710918</div><div class=s style='margin-top:26px'>او راسلنا خاص</div></div>",
 }
 for i, s in enumerate(cfg["scenes"]):
-    spec[f"o_s{i}"] = f"<div class=bot><div class=cap style='white-space:nowrap'>{s['caption']}</div></div>"
+    if "tip" in s:
+        spec[f"o_s{i}"] = ("<div class=mid><div class=card><div class=t style='font-size:46px;color:#ffd400'>💡 هل تعرف؟</div>"
+            f"<div class=t>{s['tip']['title']}</div>" + "".join(f"<div class=li><b>•</b><span>{l}</span></div>" for l in s['tip']['lines']) + "</div></div>")
+    else:
+        spec[f"o_s{i}"] = f"<div class=bot><div class=cap style='white-space:nowrap'>{s['caption']}</div></div>"
 json.dump(spec, open(f"{tmp}/spec.json", "w"), ensure_ascii=False)
 os.makedirs(f"{tmp}/ov")
 run(["node", f"{HERE}/overlays.js", f"{tmp}/spec.json", f"{tmp}/ov"])
@@ -66,7 +71,10 @@ ff(["-f", "lavfi", "-i", "color=c=0x14161c:s=1080x1920:d=3.5:r=30", "-loop", "1"
 # middle scenes
 for i, s in enumerate(cfg["scenes"]):
     d = s["dur"]; out = f"{tmp}/p{i+1}.mp4"; fo = f"fade=in:d=0.25,fade=out:st={d-0.25}:d=0.25"
-    if "video" in s:
+    if "tip" in s:
+        ff(["-f", "lavfi", "-i", f"color=c=0x0f2a3d:s=1080x1920:d={d}:r=30", "-i", f"{tmp}/ov/o_s{i}.png", "-filter_complex",
+            f"[0][1]overlay,{fo}"], out)
+    elif "video" in s:
         x, y, w, h = s.get("crop") or [0, 0, 0, 0]
         crop = f"crop={w}:{h}:{x}:{y}" if w else "null"
         ff(["-ss", str(s["start"]), "-t", str(d), "-i", os.path.join(A, s["video"]), "-i", f"{tmp}/ov/o_s{i}.png", "-filter_complex",
@@ -82,7 +90,7 @@ for i, s in enumerate(cfg["scenes"]):
     parts.append(out)
 # features card over the first scene's background (blurred)
 n = len(parts)
-first = cfg["scenes"][0]
+first = next(sc for sc in cfg["scenes"] if "tip" not in sc)
 if "video" in first:
     x, y, w, h = first.get("crop") or [0, 0, 0, 0]
     crop = f"crop={w}:{h}:{x}:{y}," if w else ""
@@ -90,7 +98,7 @@ if "video" in first:
         f"[0]{crop}scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,boxblur=30:3,eq=brightness=-0.2[bg];[bg][1]overlay,fps=30,fade=in:d=0.25,fade=out:st=5.25:d=0.25"],
        f"{tmp}/p{n}.mp4")
 else:
-    ff(["-loop", "1", "-framerate", "30", "-t", "5.5", "-i", f"{tmp}/bg0.png", "-i", f"{tmp}/ov/o_feat.png", "-filter_complex",
+    ff(["-loop", "1", "-framerate", "30", "-t", "5.5", "-i", f"{tmp}/bg{cfg['scenes'].index(first)}.png", "-i", f"{tmp}/ov/o_feat.png", "-filter_complex",
         "[0][1]overlay,fade=in:d=0.25,fade=out:st=5.25:d=0.25"], f"{tmp}/p{n}.mp4")
 parts.append(f"{tmp}/p{n}.mp4")
 # price / call to action
